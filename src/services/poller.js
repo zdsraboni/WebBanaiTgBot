@@ -3,7 +3,9 @@ const db = require('../utils/db');
 const config = require('../config/settings');
 const handlers = require('../utils/handlers');
 
-const checkLikes = async (bot) => {
+const LIKES_URL = 'https://api.twitterapi.io/twitter/user/last_likes';
+
+const checkLikes = async (bot, stopPolling) => {
     const adminId = config.ADMIN_ID;
     const user = await db.getAdminConfig(adminId);
 
@@ -21,7 +23,7 @@ const checkLikes = async (bot) => {
 
     try {
         // 2. Call API
-        const response = await axios.get(`https://api.twitterapi.io/twitter/user/last_likes`, {
+        const response = await axios.get(LIKES_URL, {
             params: { userName: user.twitterConfig.targetHandle },
             headers: { 'X-API-Key': user.twitterConfig.apiKey }
         });
@@ -94,6 +96,12 @@ const checkLikes = async (bot) => {
         }
 
     } catch (e) {
+        if (e.config?.url === LIKES_URL && e.response?.status === 410 &&
+            e.response.data?.code === 'service_discontinued') {
+            stopPolling();
+            console.error("TwitterAPI.io has shut down. Stopped likes polling until restart. Webhooks are unaffected.");
+            return;
+        }
         console.error("❌ Poller Error:", e.message);
         // If API Key is wrong/expired, warn user
         if (e.response && e.response.status === 401) {
@@ -104,10 +112,9 @@ const checkLikes = async (bot) => {
 
 const init = (bot) => {
     console.log("🚀 Polling Engine Started");
-    // Initial Check
-    checkLikes(bot);
-    // Loop
-    setInterval(() => checkLikes(bot), 60 * 1000);
+    const tick = () => checkLikes(bot, () => clearInterval(timer));
+    const timer = setInterval(tick, 60 * 1000);
+    tick();
 };
 
 module.exports = { init };
